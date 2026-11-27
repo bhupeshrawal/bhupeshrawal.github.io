@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="An anonymised, reproducible Raspberry Pi 5 Nextcloud build using a 64-bit OS on microSD and an existing 4 TB USB ext4 data drive.">
+<title>Building a Self-Hosted Nextcloud Server on Raspberry Pi 5</title>
+<style>
+:root{--bg:#0b1220;--panel:#121d2e;--text:#edf3fb;--muted:#a9b8ca;--line:rgba(205,222,244,.14);--accent:#79d6c4;--accent2:#8db8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.75 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+.article-wrap{max-width:900px;margin:0 auto;padding:42px 22px 70px}
+a{color:var(--accent2)}
+.article-back{display:inline-block;margin:0 0 28px;text-decoration:none;color:var(--accent);font-weight:650}
+h1,h2,h3{line-height:1.25;color:var(--text)}
+h1{font-size:clamp(2.2rem,5vw,3.4rem);letter-spacing:-1.5px;margin:12px 0}
+h2{font-size:1.8rem;margin-top:2.1em}
+h3{font-size:1.2rem;margin-top:1.5em}
+.sub{color:var(--muted);font-size:1.12rem;margin-bottom:32px}
+p,li{color:#c6d2e1}
+pre{background:#121d2e;border:1px solid var(--line);padding:16px;border-radius:10px;overflow:auto;color:#d9e7f5;font-size:.9rem}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#a9e8db}
+.note{background:#2b2518;border-left:4px solid #e4b65e;padding:14px 17px;margin:22px 0;color:#f4dfb5;border-radius:0 8px 8px 0}
+.tip{background:#122c2a;border-left:4px solid var(--accent);padding:14px 17px;margin:22px 0;color:#c9eee5;border-radius:0 8px 8px 0}
+table{border-collapse:collapse;width:100%;margin:18px 0;color:#c6d2e1}
+td,th{border:1px solid var(--line);padding:10px;text-align:left}
+th{background:#17253a;color:var(--text)}
+footer{margin-top:48px;border-top:1px solid var(--line);padding-top:20px;color:var(--muted);font-size:.9rem}
+@media(max-width:650px){.article-wrap{padding:28px 18px 50px}pre{font-size:.82rem}}
+</style>
+</head>
+<body>
+<div class="article-wrap"><a class="article-back" href="https://bhupeshrawal.github.io/#blog">← Back to Technical Blog</a>
+<article>
+<h1>Building a Self-Hosted Nextcloud Server on Raspberry Pi 5</h1>
+<p class="sub">A practical, reproducible guide using a 64-bit Raspberry Pi OS, Apache, MariaDB, PHP and an external USB storage drive</p>
+
+<p>This project started with a simple objective: run a private cloud at home, keep control of files and user accounts, and access the service from both the local network and remotely without depending on a paid domain.</p>
+<p>The server was built around a Raspberry Pi 5. The operating system runs from a microSD card, while an existing 4 TB USB external drive provides the bulk storage for Nextcloud data. The external drive was already formatted as ext4, so preserving its contents was a key requirement.</p>
+
+<div class="note"><strong>Important distinction about this article:</strong> This is an anonymised rebuild runbook based on the architecture and decisions used in the project. Historical notes confirm the Raspberry Pi 5, 64-bit Debian/Raspberry Pi environment, microSD system disk, existing 4 TB ext4 USB drive, Tailscale preference and Apache/MariaDB/PHP stack. They do not preserve every original shell command or every package version. The commands below are therefore a reproducible clean-build procedure, not a claim that every command is a verbatim transcript of the original installation. Review the variables and current Nextcloud compatibility before running them.</div>
+
+<h2>1. Final architecture</h2>
+<pre>Home network / Remote client
+          |             |
+       LAN access     Tailscale
+          |             |
+          +------ Raspberry Pi 5
+                         |
+                    64-bit OS
+                    microSD card
+                         |
+              Apache + PHP 8.4
+                         |
+                    MariaDB
+                         |
+                 Nextcloud server
+                         |
+               /mnt/nextcloud-data
+                         |
+                4 TB USB ext4 drive</pre>
+
+<table><tr><th>Component</th><th>Project choice</th></tr>
+<tr><td>Hardware</td><td>Raspberry Pi 5</td></tr>
+<tr><td>Operating system</td><td>64-bit Raspberry Pi OS / Debian-family environment</td></tr>
+<tr><td>OS storage</td><td>microSD card; no NVMe required for this layout</td></tr>
+<tr><td>Data storage</td><td>Existing 4 TB USB external drive, ext4</td></tr>
+<tr><td>Web server</td><td>Apache 2.4</td></tr>
+<tr><td>Database</td><td>MariaDB</td></tr>
+<tr><td>PHP</td><td>PHP 8.4 in the later documented environment; use a version supported by the Nextcloud release selected</td></tr>
+<tr><td>Remote access</td><td>Tailscale; local LAN hostname retained as a fallback</td></tr>
+<tr><td>Background jobs</td><td>Nextcloud cron every five minutes</td></tr></table>
+
+<h2>2. Prepare Raspberry Pi OS</h2>
+<ol>
+<li>Use Raspberry Pi Imager on another computer.</li>
+<li>Select Raspberry Pi 5 and a current 64-bit Raspberry Pi OS image.</li>
+<li>Configure a hostname, a non-default user, SSH access and the local Wi-Fi/Ethernet settings in Imager.</li>
+<li>Write the image to the microSD card, insert it into the Pi and boot.</li>
+<li>Connect by SSH or use a local keyboard and display.</li>
+</ol>
+<p>Update the OS and reboot:</p>
+<pre>sudo apt update
+sudo apt full-upgrade -y
+sudo reboot</pre>
+<p>After reconnecting, record the actual platform details:</p>
+<pre>hostnamectl
+cat /etc/os-release
+uname -m
+uname -r
+free -h
+lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS</pre>
+<p>Use a 64-bit OS. Do not assume a device name such as <code>/dev/sda1</code> will remain constant across boots; identify the data disk by filesystem UUID.</p>
+
+<h2>3. Identify and mount the existing 4 TB drive — do not format it</h2>
+<div class="note"><strong>Data safety:</strong> The project reused an existing ext4 USB drive. Do not run <code>mkfs</code>, <code>fdisk</code>, <code>parted</code>, or a formatting operation on a drive containing data you want to keep. The following commands are inspection and mount commands only.</div>
+<pre>lsblk -f
+sudo blkid</pre>
+<p>Identify the ext4 partition belonging to the external 4 TB drive. The historical layout used an ext4 partition (previously observed as <code>/dev/sda1</code>) mounted under <code>/mnt/nextcloud</code>. The later data-directory layout used <code>/mnt/nextcloud-data/data</code>. For a fresh build, this runbook standardises the mount point as <code>/mnt/nextcloud-data</code>.</p>
+<p>Create the mount point:</p>
+<pre>sudo mkdir -p /mnt/nextcloud-data</pre>
+<p>Get the partition UUID from <code>sudo blkid</code>, then edit fstab:</p>
+<pre>sudo nano /etc/fstab</pre>
+<p>Add one line, replacing <code>YOUR-EXT4-UUID</code> with the real UUID:</p>
+<pre>UUID=YOUR-EXT4-UUID  /mnt/nextcloud-data  ext4  defaults,nofail,noatime  0  2</pre>
+<p>Test the entry before rebooting:</p>
+<pre>sudo mount -a
+findmnt /mnt/nextcloud-data
+df -hT /mnt/nextcloud-data</pre>
+<p>Confirm that the expected external disk is mounted and that the filesystem is ext4. If it is not mounted, stop and fix that before installing Nextcloud. Never let Nextcloud silently write its data into the microSD card because the USB drive failed to mount.</p>
+
+<h2>4. Install Apache, MariaDB, PHP and Redis</h2>
+<p>Nextcloud requires a supported PHP runtime and database. The later Bcloud environment used PHP 8.4. The exact package versions available depend on the OS repositories and the Nextcloud release.</p>
+<pre>sudo apt update
+sudo apt install -y apache2 mariadb-server redis-server \
+  libapache2-mod-php \
+  php php-cli php-common php-gd php-mysql php-curl \
+  php-mbstring php-intl php-gmp php-bcmath php-xml \
+  php-zip php-imagick php-apcu php-redis</pre>
+<p>Check what was installed:</p>
+<pre>php -v
+php -m
+apache2 -v
+mariadb --version
+redis-server --version</pre>
+<p>Enable and start services:</p>
+<pre>sudo systemctl enable --now apache2
+sudo systemctl enable --now mariadb
+sudo systemctl enable --now redis-server</pre>
+<p>Verify:</p>
+<pre>systemctl is-active apache2 mariadb redis-server</pre>
+<div class="tip">If the package manager installs a PHP version that is not supported by the Nextcloud release you intend to install, stop here and resolve compatibility before downloading Nextcloud. Check the official system requirements linked at the end.</div>
+
+<h2>5. Create a dedicated MariaDB database and user</h2>
+<p>Open the local MariaDB shell:</p>
+<pre>sudo mariadb</pre>
+<p>At the MariaDB prompt, create a database and a dedicated user. Replace the example password with a unique, strong password. Do not publish it in a blog, shell history or source repository.</p>
+<pre>CREATE DATABASE nextcloud
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_general_ci;
+
+CREATE USER 'nc_user'@'localhost'
+  IDENTIFIED BY 'REPLACE_WITH_A_LONG_RANDOM_PASSWORD';
+
+GRANT ALL PRIVILEGES ON nextcloud.* TO 'nc_user'@'localhost';
+FLUSH PRIVILEGES;
+EXIT;</pre>
+<p>Keep the database name, username and password available for the installation step. The password shown above is a placeholder, not a real credential.</p>
+
+<h2>6. Download and install Nextcloud</h2>
+<p>Choose a Nextcloud release that is compatible with the installed PHP and database versions. Download the official server archive from the Nextcloud release page. Do not blindly install an older version or copy a version number from an old tutorial.</p>
+<p>Example workflow using the official latest archive URL (verify the current archive and checksum links on the official download page before running):</p>
+<pre>cd /tmp
+wget https://download.nextcloud.com/server/releases/latest.zip
+wget https://download.nextcloud.com/server/releases/latest.zip.sha256
+sha256sum -c latest.zip.sha256</pre>
+<p>If the checksum verification fails, do not extract or install the archive. Check the official release page for the correct checksum filename and procedure.</p>
+<p>Install the application files:</p>
+<pre>sudo apt install -y unzip
+sudo unzip latest.zip -d /var/www/
+sudo chown -R www-data:www-data /var/www/nextcloud</pre>
+
+<h2>7. Configure Apache</h2>
+<p>Create an Apache site configuration:</p>
+<pre>sudo nano /etc/apache2/sites-available/nextcloud.conf</pre>
+<p>Use this basic virtual-host configuration for a LAN-hosted instance. Replace the server name with the local hostname you actually configure on your network.</p>
+<pre>&lt;VirtualHost *:80&gt;
+    DocumentRoot /var/www/nextcloud
+    ServerName nextcloud.local
+
+    &lt;Directory /var/www/nextcloud/&gt;
+        Require all granted
+        AllowOverride All
+        Options FollowSymLinks MultiViews
+        &lt;IfModule mod_dav.c&gt;
+            Dav off
+        &lt;/IfModule&gt;
+    &lt;/Directory&gt;
+
+    ErrorLog ${APACHE_LOG_DIR}/nextcloud_error.log
+    CustomLog ${APACHE_LOG_DIR}/nextcloud_access.log combined
+&lt;/VirtualHost&gt;</pre>
+<p>Enable the site and required Apache modules:</p>
+<pre>sudo a2dissite 000-default.conf
+sudo a2ensite nextcloud.conf
+sudo a2enmod rewrite headers env dir mime
+sudo apache2ctl configtest
+sudo systemctl reload apache2</pre>
+<p><code>apache2ctl configtest</code> should report <code>Syntax OK</code>. If it reports an error, fix it before proceeding.</p>
+
+<h2>8. Create the Nextcloud data directory on the USB drive</h2>
+<p>For this clean-build layout, the data directory is separate from the web application directory:</p>
+<pre>sudo mkdir -p /mnt/nextcloud-data/data
+sudo chown -R www-data:www-data /mnt/nextcloud-data
+sudo chmod 750 /mnt/nextcloud-data
+sudo chmod 750 /mnt/nextcloud-data/data</pre>
+<p>Verify the mount and permissions:</p>
+<pre>findmnt /mnt/nextcloud-data
+namei -l /mnt/nextcloud-data/data
+sudo -u www-data test -w /mnt/nextcloud-data/data \
+  && echo "www-data can write to data directory"</pre>
+<p>Do not proceed unless the external filesystem is mounted and the web-server user can write to the data directory.</p>
+
+<h2>9. Complete the Nextcloud installation</h2>
+<p>You can use the browser-based wizard or the command line. The following uses the command line. Substitute your own administrator username and database password. Never paste real passwords into a public article.</p>
+<pre>sudo -u www-data php /var/www/nextcloud/occ maintenance:install \
+  --database "mysql" \
+  --database-name "nextcloud" \
+  --database-user "nc_user" \
+  --database-pass "REPLACE_WITH_DATABASE_PASSWORD" \
+  --admin-user "ncadmin" \
+  --admin-pass "REPLACE_WITH_A_STRONG_ADMIN_PASSWORD" \
+  --data-dir "/mnt/nextcloud-data/data"</pre>
+<p>Check the installation:</p>
+<pre>sudo -u www-data php /var/www/nextcloud/occ status</pre>
+
+<h2>10. Configure trusted domains</h2>
+<p>Nextcloud rejects hostnames that are not in its trusted-domain list. Add only the LAN hostname, LAN IP and Tailscale hostname/IP that you actually use. Do not copy the example values below literally.</p>
+<pre>sudo -u www-data php /var/www/nextcloud/occ config:system:set trusted_domains 1 --value="nextcloud.local"
+sudo -u www-data php /var/www/nextcloud/occ config:system:set trusted_domains 2 --value="192.168.1.100"
+sudo -u www-data php /var/www/nextcloud/occ config:system:set trusted_domains 3 --value="YOUR-TAILSCALE-HOSTNAME"</pre>
+<p>Inspect the resulting configuration:</p>
+<pre>sudo -u www-data php /var/www/nextcloud/occ config:system:get trusted_domains</pre>
+<p>Use your real network values. Keep the LAN route available as a fallback if remote access is unavailable.</p>
+
+<h2>11. Configure background jobs with cron</h2>
+<p>Nextcloud recommends system cron rather than AJAX for a server installation. Create a cron entry that runs as the web-server user:</p>
+<pre>sudo nano /etc/cron.d/nextcloud</pre>
+<p>Add:</p>
+<pre>*/5 * * * * www-data php -f /var/www/nextcloud/cron.php</pre>
+<p>Then select Cron in Nextcloud's Administration settings under Basic settings → Background jobs. Verify that the cron file is present:</p>
+<pre>cat /etc/cron.d/nextcloud
+systemctl status cron --no-pager</pre>
+
+<h2>12. Add caching and file locking support</h2>
+<p>Redis and APCu were part of the intended performance configuration. First verify the PHP modules are loaded:</p>
+<pre>php -m | grep -Ei 'apcu|redis'</pre>
+<p>Then configure Nextcloud's local cache and Redis-based locking in <code>/var/www/nextcloud/config/config.php</code>. The following is a template; confirm the Redis socket or TCP endpoint on your system first.</p>
+<pre>'memcache.local' =&gt; '\\OC\\Memcache\\APCu',
+'memcache.locking' =&gt; '\\OC\\Memcache\\Redis',
+'redis' =&gt; [
+    'host' =&gt; '/run/redis/redis-server.sock',
+    'port' =&gt; 0,
+],</pre>
+<p>Do not paste this block blindly if Redis is configured differently. Verify the socket exists and that the web-server user can access it. Restart the relevant services after changing PHP or Redis configuration.</p>
+
+<h2>13. Remote access with Tailscale</h2>
+<p>The design uses Tailscale for private remote access and retains local network access as a fallback. This avoids exposing the Nextcloud web interface directly to the public internet and avoids purchasing a domain.</p>
+<ol>
+<li>Install Tailscale using the official instructions for the current Debian/Raspberry Pi OS release.</li>
+<li>Authenticate the Pi to your private tailnet.</li>
+<li>Record the device's Tailscale hostname or address from the Tailscale admin console.</li>
+<li>Add the exact hostname to Nextcloud's trusted domains.</li>
+<li>Use a supported HTTPS method such as Tailscale Serve if HTTPS access is required; configure Nextcloud's overwrite/proxy settings only to match the actual access path.</li>
+<li>Test both the LAN URL and the Tailscale URL from separate clients.</li>
+</ol>
+<p>Do not publish private tailnet hostnames, IP addresses, ACL details or device identifiers in a public tutorial. Follow the current <a href="https://tailscale.com/kb/">Tailscale documentation</a> for installation and HTTPS setup; command syntax can change between releases.</p>
+
+<h2>14. Post-installation checks</h2>
+<p>Run these checks before putting real data on the server:</p>
+<pre>sudo -u www-data php /var/www/nextcloud/occ status
+sudo -u www-data php /var/www/nextcloud/occ config:system:get trusted_domains
+findmnt /mnt/nextcloud-data
+df -hT /mnt/nextcloud-data
+systemctl is-active apache2 mariadb redis-server cron
+sudo tail -n 50 /var/log/apache2/nextcloud_error.log</pre>
+<p>Also verify in the Nextcloud web interface:</p>
+<ul>
+<li>Administrator account can sign in.</li>
+<li>Upload, download, rename and delete a disposable test file.</li>
+<li>The test file is physically stored on the external USB drive.</li>
+<li>Background jobs show Cron as the selected method.</li>
+<li>LAN and Tailscale access both work.</li>
+<li>No critical setup warnings remain.</li>
+</ul>
+
+<h2>15. Operating and protecting the server</h2>
+<ul>
+<li>Keep the OS and Nextcloud updated, but read release notes and compatibility requirements before upgrades.</li>
+<li>Back up the database, Nextcloud configuration, application state and user data. A copy of the data directory alone is not a complete backup.</li>
+<li>Test restoration periodically; an untested backup is not a reliable recovery plan.</li>
+<li>Monitor disk space, USB drive health, temperatures, memory and service status.</li>
+<li>Use a stable power supply and avoid unplugging the USB drive while mounted.</li>
+<li>Do not run database or filesystem repair commands against a mounted production filesystem without understanding the failure and taking appropriate backups.</li>
+<li>Do not store database passwords, admin passwords, private keys or Tailscale credentials in a public Git repository.</li>
+</ul>
+
+<h2>16. What this build deliberately did not use</h2>
+<ul>
+<li>No NVMe was required for the selected layout; the OS used microSD and bulk data used the external USB drive.</li>
+<li>No disk reformatting was part of the reuse procedure; the existing ext4 data partition was preserved.</li>
+<li>No disk encryption or Secure Boot was enabled in this iteration.</li>
+<li>No paid domain or paid DNS service was required for the private-access design.</li>
+</ul>
+
+<h2>References</h2>
+<ul>
+<li><a href="https://docs.nextcloud.com/server/stable/admin_manual/installation/system_requirements.html">Nextcloud system requirements</a></li>
+<li><a href="https://docs.nextcloud.com/server/stable/admin_manual/installation/source_installation.html">Nextcloud installation on Linux</a></li>
+<li><a href="https://docs.nextcloud.com/server/stable/admin_manual/installation/command_line_installation.html">Nextcloud command-line installation</a></li>
+<li><a href="https://docs.nextcloud.com/server/stable/admin_manual/configuration_server/background_jobs_configuration.html">Nextcloud background jobs</a></li>
+<li><a href="https://tailscale.com/kb/">Tailscale documentation</a></li>
+</ul>
+
+<h2>Conclusion</h2>
+<p>A Raspberry Pi 5 can provide a useful self-hosted Nextcloud platform when the storage layout, database, PHP compatibility, background jobs and remote-access model are planned carefully. The most important lesson from this build was to keep the operating system and bulk user data on separate storage devices, identify the data disk by UUID, and verify every mount and permission before allowing Nextcloud to write to it.</p>
+<p>This guide is intended as a rebuild reference. Always check the official Nextcloud compatibility matrix for the release you are installing, and adapt hostnames, UUIDs, credentials and network values to your own environment.</p>
+</article>
+<footer>
+<p>This article is anonymised. Hostnames, usernames, IP addresses, account identities, tokens, passwords and private network details are not included. Example values are placeholders and must be replaced before use.</p>
+<div class="article-wrap"><a class="article-back" href="https://bhupeshrawal.github.io/#blog">← Back to Technical Blog</a>
+</footer></div>
+</body></html>
