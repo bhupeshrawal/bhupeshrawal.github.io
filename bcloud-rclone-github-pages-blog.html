@@ -4,26 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="A practical account of building automated Google Drive backups and two-way synchronisation with Nextcloud and rclone, including an unresolved OAuth challenge.">
+<meta name="theme-color" content="#101827">
 <title>Automated Google Drive Backup with Nextcloud and rclone</title>
 <style>
-:root{color-scheme:light}
-body{font:17px/1.75 system-ui,-apple-system,Segoe UI,sans-serif;max-width:850px;margin:48px auto;padding:0 22px;color:#202124}
-h1,h2,h3{line-height:1.25;color:#172b4d}
-h1{font-size:2.25rem}h2{margin-top:2.2em}
-.subtitle{font-size:1.15rem;color:#5f6368}
-pre{background:#f4f6f8;padding:16px;overflow:auto;border-radius:8px}
-code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-table{border-collapse:collapse;width:100%;margin:1.2em 0}
-th,td{border:1px solid #d8dee4;padding:10px;text-align:left}
-th{background:#f4f6f8}
-.note{background:#f4f6f8;border-left:4px solid #6b8afd;padding:12px 16px}
-footer{margin-top:3em;padding-top:1em;border-top:1px solid #ddd;color:#666;font-size:.9rem}
-a{color:#0969da}
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--panel2:#17253a;--text:#edf3fb;--muted:#a9b8ca;--line:rgba(205,222,244,.13);--accent:#79d6c4;--accent2:#8db8ff;--warm:#ffd28a;--max:920px}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.75 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--accent2)}.wrap{width:min(var(--max),calc(100% - 40px));margin:auto}
+header{border-bottom:1px solid var(--line);background:rgba(11,18,32,.9);position:sticky;top:0;z-index:5;backdrop-filter:blur(14px)}
+.nav{height:72px;display:flex;align-items:center;justify-content:space-between;gap:20px}.brand{font-weight:750;letter-spacing:.2px;text-decoration:none;color:var(--text)}.brand span{color:var(--accent)}nav{display:flex;gap:26px}nav a{font-size:.94rem;color:var(--muted);text-decoration:none}nav a:hover{color:var(--accent)}
+main{padding:56px 0 76px}.back{display:inline-block;color:var(--accent);text-decoration:none;font-weight:650;margin:0 0 24px}.article{padding:clamp(24px,5vw,52px);border:1px solid var(--line);border-radius:18px;background:linear-gradient(145deg,rgba(23,37,58,.78),rgba(18,29,46,.92));box-shadow:0 18px 55px rgba(0,0,0,.16)}
+.eyebrow{color:var(--accent);font-size:.78rem;font-weight:750;letter-spacing:1.5px;text-transform:uppercase}.article h1{font-size:clamp(2.1rem,5vw,3.55rem);line-height:1.12;letter-spacing:-1.6px;margin:14px 0 12px;color:var(--text)}.subtitle{font-size:1.12rem;color:var(--muted);margin:0 0 34px}
+.article p,.article li{color:#d3deeb}.article p{margin:0 0 17px}.article h2{font-size:clamp(1.45rem,3vw,2rem);line-height:1.25;letter-spacing:-.5px;color:var(--text);margin:48px 0 17px;padding-top:22px;border-top:1px solid var(--line)}.article h3{font-size:1.18rem;color:var(--accent2);margin:27px 0 10px}.article ul{padding-left:24px;margin:12px 0 22px}.article li{margin:7px 0}
+pre{background:#08101d;border:1px solid var(--line);padding:18px;overflow:auto;border-radius:12px;color:#d9e7f7;margin:18px 0 22px;font-size:.91rem;line-height:1.6}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#bfe9df;background:rgba(121,214,196,.08);padding:.12em .32em;border-radius:5px}pre code{background:none;padding:0;color:inherit}
+table{border-collapse:collapse;width:100%;margin:22px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}th,td{border:1px solid var(--line);padding:12px;text-align:left;color:#d3deeb}th{background:var(--panel2);color:var(--accent)}td{background:rgba(8,16,29,.35)}
+.note{background:rgba(121,214,196,.07);border:1px solid rgba(121,214,196,.28);border-left:4px solid var(--accent);padding:18px 20px;border-radius:10px;color:#d3deeb;margin:25px 0}.article strong{color:var(--text)}
+footer{padding:30px 0 42px;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}.footer-row{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+@media(max-width:760px){.nav{height:auto;min-height:68px;align-items:flex-start;padding:17px 0;flex-direction:column}nav{gap:18px;flex-wrap:wrap}main{padding:35px 0 55px}.article h1{letter-spacing:-.9px}.article h2{margin-top:38px}}
 </style>
 </head>
 <body>
-<p><a href="https://bhupeshrawal.github.io/#blog">← Back to Technical Blog</a></p>
-<article>
+<header><div class="wrap nav"><a class="brand" href="https://bhupeshrawal.github.io/">Independent<span> Engineering</span> Notes</a><nav aria-label="Main navigation"><a href="https://bhupeshrawal.github.io/#about">About</a><a href="https://bhupeshrawal.github.io/#interests">Focus areas</a><a href="https://bhupeshrawal.github.io/#blog">Technical blog</a></nav></div></header>
+<main><div class="wrap"><a class="back" href="https://bhupeshrawal.github.io/#blog">← Back to Technical Blog</a><article class="article"><div class="eyebrow">Engineering notes · Cloud · Automation</div>
 <h1>Building an Automated Google Drive Backup and Two-Way Sync System with Nextcloud and rclone</h1>
 <p class="subtitle">A practical journey towards self-hosted cloud independence — and an unexpected OAuth challenge</p>
 
@@ -115,6 +117,6 @@ a{color:#0969da}
 <p>The system has a recovery procedure, but the permanent authentication architecture remains under investigation.</p>
 <div class="note"><strong>The open question:</strong> How can an individual reliably automate backups from multiple personal Google Drive accounts using rclone, without recurring manual OAuth authorisation, without purchasing a domain, and without migrating to a more complicated storage architecture?</div>
 <p>I would be interested in hearing from people who have solved this using Google's current OAuth policies and rclone's supported authentication mechanisms.</p>
-</article>
-<footer><p>This article describes a personal technical experiment. Account credentials, email addresses, server addresses, access tokens, private storage paths and personal data are intentionally omitted.</p></footer>
+</article></div></main>
+<footer><div class="wrap footer-row"><span>Independent Engineering Notes</span><span>This article describes a technical experiment. Credentials, email addresses, server addresses, access tokens and personal data are intentionally omitted.</span></div></footer>
 </body></html>
