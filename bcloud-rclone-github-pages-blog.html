@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A practical account of building automated Google Drive backups and two-way synchronisation with Nextcloud and rclone, including an unresolved OAuth challenge.">
+<title>Automated Google Drive Backup with Nextcloud and rclone</title>
+<style>
+:root{color-scheme:light}
+body{font:17px/1.75 system-ui,-apple-system,Segoe UI,sans-serif;max-width:850px;margin:48px auto;padding:0 22px;color:#202124}
+h1,h2,h3{line-height:1.25;color:#172b4d}
+h1{font-size:2.25rem}h2{margin-top:2.2em}
+.subtitle{font-size:1.15rem;color:#5f6368}
+pre{background:#f4f6f8;padding:16px;overflow:auto;border-radius:8px}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+table{border-collapse:collapse;width:100%;margin:1.2em 0}
+th,td{border:1px solid #d8dee4;padding:10px;text-align:left}
+th{background:#f4f6f8}
+.note{background:#f4f6f8;border-left:4px solid #6b8afd;padding:12px 16px}
+footer{margin-top:3em;padding-top:1em;border-top:1px solid #ddd;color:#666;font-size:.9rem}
+a{color:#0969da}
+</style>
+</head>
+<body>
+<p><a href="./">← Bcloud Rclone home</a></p>
+<article>
+<h1>Building an Automated Google Drive Backup and Two-Way Sync System with Nextcloud and rclone</h1>
+<p class="subtitle">A practical journey towards self-hosted cloud independence — and an unexpected OAuth challenge</p>
+
+<p>Cloud storage is convenient, but depending entirely on a single cloud provider for storing important personal and family data is not necessarily a good long-term strategy.</p>
+<p>I wanted to build something different: a privately controlled storage environment that could automatically back up multiple Google Drive accounts while keeping Nextcloud as the central storage platform.</p>
+<p>The objectives were to back up multiple accounts, keep files available in self-hosted Nextcloud, support two-way synchronisation for selected folders, automate the process, preserve data integrity and use open-source tools with existing hardware.</p>
+
+<h2>1. The architecture</h2>
+<p>The solution uses three primary components: Google Drive as source storage, rclone as the transfer and synchronisation engine, and Nextcloud as the central privately controlled storage destination.</p>
+<pre>Multiple Google Drive accounts
+             |
+        Google Drive API
+             |
+          rclone
+       /          \
+  FullBackup     LiveSync
+       \          /
+        Private Nextcloud</pre>
+<p>The implementation uses rclone's Google Drive backend and Nextcloud WebDAV backend. This avoids building a custom data-transfer application.</p>
+
+<h2>2. Two different data-management requirements</h2>
+<p>One important architectural decision was to separate backup from synchronisation. They solve different problems and should not be treated as interchangeable.</p>
+<h3>A. FullBackup</h3>
+<p>For backup copies, I used <code>rclone copy</code>:</p>
+<pre>rclone copy source: destination:</pre>
+<p>This transfers new and modified files without propagating source-side deletions to the destination. The destination is organised into separate account folders. This is a mirror-style backup, not a versioned archival backup; additional versioning and retention mechanisms are needed to protect against unwanted changes or corruption.</p>
+<h3>B. LiveSync</h3>
+<p>For selected folders, I wanted changes made in either location to be reflected in the other. For this, I used:</p>
+<pre>rclone bisync</pre>
+<p>Bidirectional synchronisation can propagate deletions. Conflict handling was configured to retain numbered conflict copies. The synchronisation process also relies on its stored baseline to identify changes between runs.</p>
+<p>A normal synchronisation failure should never be addressed casually by rebuilding the baseline or forcing a resynchronisation. Existing state and conflict information must be preserved.</p>
+
+<h2>3. Automation</h2>
+<p>The backup and synchronisation processes run independently using Linux shell scripts and cron scheduling. The automation includes scheduled execution, locking to prevent overlapping runs, separate logs for individual accounts, controlled transfer concurrency, error reporting and notifications when operational states change.</p>
+<p>The scripts use <code>flock</code> to prevent multiple instances from executing simultaneously. Separate logs make it easier to identify which account has failed.</p>
+
+<h2>4. Operational challenges</h2>
+<h3>API access and authentication</h3>
+<p>Each Google Drive account requires its own authorisation. rclone uses OAuth credentials to obtain access to the Google Drive API. The refresh token allows rclone to obtain new access tokens without requiring the user to authorise every individual operation. This is essential for unattended automation.</p>
+<h3>Shortcuts and Google Workspace documents</h3>
+<p>Google Drive contains more than ordinary files and folders. Shortcuts, shared files and Google Workspace documents introduce additional considerations. rclone supports exporting Workspace documents into conventional formats such as DOCX, XLSX, PPTX and SVG.</p>
+<h3>Deletion safety</h3>
+<table><thead><tr><th>Operation</th><th>New files</th><th>Modified files</th><th>Deleted files</th></tr></thead>
+<tbody><tr><td>FullBackup using copy</td><td>Copied</td><td>Updated</td><td>Retained in backup</td></tr>
+<tr><td>LiveSync using bisync</td><td>Synchronised</td><td>Synchronised</td><td>Propagated</td></tr></tbody></table>
+<p>This separation is intentional. A backup should not automatically behave like a synchronisation mirror.</p>
+
+<h2>5. The unexpected problem: Google OAuth refresh tokens</h2>
+<p>The system was operating with multiple Google Drive accounts and automated scheduling. Then the accounts began failing. The logs showed an authentication error:</p>
+<pre>couldn't fetch token: invalid_grant: maybe token expired?</pre>
+<p>The Nextcloud server was operational. The Linux scheduler was operational. The rclone scripts were executing. The problem was authentication.</p>
+<p>Investigation showed that the OAuth application was configured as an External application in Google's Testing mode. Google imposes a seven-day refresh-token expiry for External applications in Testing mode when requesting non-basic scopes such as Google Drive access.</p>
+<p>This creates a problem for unattended backup systems: an application can work for several days and then stop because its refresh token is no longer valid. Reauthorising the accounts restored access temporarily, but did not resolve the underlying issue.</p>
+
+<h2>6. Understanding OAuth publishing and domain requirements</h2>
+<p>The next step was to investigate whether the existing OAuth application could be moved from Testing to In production without completing the full OAuth verification process.</p>
+<p>Google distinguishes between publishing an application and completing formal OAuth verification. Applications used by a limited number of personally known users may qualify for applicable personal-use or limited-audience exceptions. However, OAuth branding introduces another requirement: authorised domains.</p>
+<h3>Could GitHub Pages solve the problem?</h3>
+<p>I explored whether a free GitHub Pages website could provide the required homepage and privacy policy. A minimal static website was created with an application description and a privacy policy explaining how Google Drive data is accessed and transferred.</p>
+<p>The website was successfully published. However, when its hostname was entered under Google's Authorized domains, Google reported that the domain was missing/not authorised.</p>
+<p>Publishing a website on GitHub Pages does not establish ownership of GitHub's shared <code>github.io</code> domain. The website is publicly accessible, but domain ownership is a separate requirement.</p>
+<p>A public homepage and privacy policy therefore do not automatically satisfy Google's domain-verification requirements. This approach has not provided a confirmed solution.</p>
+
+<h2>7. The unresolved engineering question</h2>
+<p>The system demonstrates that automated Google Drive backups and two-way synchronisation using Nextcloud and rclone are technically achievable. The remaining challenge is maintaining reliable OAuth authentication without unnecessary cost or complexity.</p>
+<p>The requirements are:</p>
+<ul>
+<li>Multiple independent personal Google accounts.</li>
+<li>Unattended Google Drive access.</li>
+<li>No recurring manual reauthorisation.</li>
+<li>No paid domain purchase.</li>
+<li>No unnecessary migration of existing Nextcloud data.</li>
+<li>Preservation of existing backup and synchronisation workflows.</li>
+</ul>
+<p>Possible directions for further investigation include publishing an unverified OAuth application under an applicable personal-use exception, understanding whether GitHub Pages can be used in a way accepted by Google's current domain rules, evaluating service accounts and shared-folder access for personal Google accounts, and investigating other supported authentication architectures.</p>
+<p>A service account is not necessarily a drop-in replacement for a personal Google account's My Drive access. Folder permissions, ownership, storage quotas and synchronisation behaviour need to be validated before considering such a migration.</p>
+<p>None of these alternatives is presented here as a proven solution.</p>
+
+<h2>8. Lessons learned</h2>
+<p><strong>Backup and synchronisation are different problems.</strong> Separate workflows provide better control over deletion behaviour and recovery.</p>
+<p><strong>Automation is only as reliable as authentication.</strong> A well-designed backup script is useless if its credentials expire unexpectedly.</p>
+<p><strong>Logs are essential.</strong> Distinguishing an application failure, network failure, scheduler failure and authentication failure saves troubleshooting time.</p>
+<p><strong>Protect synchronisation state.</strong> Baselines and conflict copies are important operational data. Rebuilding them without understanding the situation can cause data loss.</p>
+<p><strong>Open-source infrastructure does not eliminate platform dependencies.</strong> Even with self-hosted storage and open-source automation, an external API provider can impose authentication and policy constraints.</p>
+
+<h2>Conclusion</h2>
+<p>The original objective was to build a reliable, automated bridge between multiple Google Drive accounts and a privately controlled Nextcloud environment. The implementation established two separate workflows: periodic backups that do not propagate deletions, and bidirectional synchronisation for selected folders.</p>
+<p>The unexpected challenge was not storage capacity, Linux automation or file-transfer performance. It was OAuth token lifecycle management and the distinction between Google's application publishing and domain-verification requirements.</p>
+<p>The system has a recovery procedure, but the permanent authentication architecture remains under investigation.</p>
+<div class="note"><strong>The open question:</strong> How can an individual reliably automate backups from multiple personal Google Drive accounts using rclone, without recurring manual OAuth authorisation, without purchasing a domain, and without migrating to a more complicated storage architecture?</div>
+<p>I would be interested in hearing from people who have solved this using Google's current OAuth policies and rclone's supported authentication mechanisms.</p>
+</article>
+<footer><p>This article describes a personal technical experiment. Account credentials, email addresses, server addresses, access tokens, private storage paths and personal data are intentionally omitted.</p></footer>
+</body></html>
