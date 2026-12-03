@@ -1,11 +1,11 @@
-UPLOAD INSTRUCTIONS
+CORRECTED SITE PACKAGE
 
-This ZIP contains the complete updated static site, preserving the files from the repository ZIP you supplied and adding the Gmail mirror article plus its homepage card.
+This package restores the full supplied article and adds its card to index.html.
 
-1. Back up your current GitHub repository before replacing files.
-2. Extract this ZIP.
-3. Upload the CONTENTS of the folder `bhupeshrawal.github.io-main` to the ROOT of your GitHub repository `bhupeshrawal.github.io` (not the enclosing folder).
-4. Commit the upload to the branch currently used by GitHub Pages.
-5. Check the homepage and open the new Gmail article. Existing articles and privacy page are included unchanged.
+Upload:
+1. Extract this ZIP.
+2. Open the contained bhupeshrawal.github.io-main folder.
+3. Upload/replace its contents at the root of your existing GitHub Pages repository.
+4. Commit to the branch currently used by GitHub Pages.
 
-No GitHub Actions workflow or deployment-source change is included; this package is designed to fit the existing static-site publishing setup.
+The homepage is a static GitHub Pages site. It cannot accept and securely save a new article directly from a public webpage without an authenticated CMS/backend. To publish another article with this package, add its HTML file to the repository and add a corresponding card to index.html. No publishing/admin upload feature has been added.
